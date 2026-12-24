@@ -8,11 +8,11 @@ Built with **Python**, **GTK 4 + Libadwaita**, **`yt-dlp`**, and **`ffmpeg`**.
 
 - **Wide Site Support**: Powered by `yt-dlp` for YouTube, Instagram, TikTok, X, Vimeo, Twitch, and 1,000+ supported sites.
 - **Link Preview**: Inspect any link before downloading to preview its title, creator, duration, site, and thumbnail.
-- **Format & Quality Presets**: Download Best Video (MP4), Best Quality (Original), 1080p MP4, 720p MP4, or Audio Only (MP3 / M4A).
+- **Format & Quality Presets**: Download Best Video (MP4), Best Quality (Original), 1080p MP4, 720p MP4, or Audio Only (MP3 / M4A), with an optional **Custom File Name** field.
 - **Browser Cookies**: Optionally read cookies from Firefox, Chrome, Chromium, Brave, Edge, or Vivaldi for login-gated or rate-limited links (such as Instagram).
 - **Optional Multi-Link Queue Mode**: Off by default to keep single-link downloads fast; toggle **Multi-Link Queue Mode** on under Download Options to queue links one by one or via **Paste List…**, track per-item progress, skip or retry items, and clear finished jobs.
 - **Playlist & Metadata Controls**: Choose single-video or full-playlist downloads and embed metadata automatically.
-- **Responsive Native UI**: Non-blocking background downloads with live progress bar, speed, ETA, cancel support, and quick file-manager access.
+- **Responsive Native UI**: Non-blocking background downloads with live progress bar, speed, ETA, cancel support, one-click **Show in Folder** with the downloaded file selected, and an optional **Show in Folder After Download** toggle.
 
 ## Requirements
 

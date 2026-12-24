@@ -2,10 +2,17 @@
 
 All notable changes to **Open Video Downloader** will be documented in this file.
 
-## [Unreleased] - 0.2.0
+## [0.2.0] - 2026-12-24
 
 ### Added
-- _In development._
+- Optional **Custom File Name** input under Download Options (automatically sanitizes invalid characters, avoids duplicate extensions, and numbers playlist items).
+- **Show in Folder After Download** toggle (off by default) to automatically open your file manager with the downloaded file highlighted/selected.
+- One-click **Show in Folder** button on download completion toasts, plus file-selection reveal on Recent Downloads and completed queue items (via `Gtk.FileLauncher.open_containing_folder` with `org.freedesktop.FileManager1.ShowItems` / Dolphin fallback).
+- Secret About dialog Easter egg: clicking the app icon 5 times launches an animated firework show.
+
+### Changed
+- Reordered Download Options to **Custom File Name**, **Format & Quality**, and **Save Folder**, moving secondary toggles (cookies, playlist, metadata, auto-reveal, and queue mode) into a collapsible **More Options** dropdown.
+- Streamlined the About / Info dialog: removed the Details and Credits sections and linked `th3hypnotoad` directly to GitHub (`https://github.com/th3hypnotoad`).
 
 ## [0.1.0] - 2026-12-24
 

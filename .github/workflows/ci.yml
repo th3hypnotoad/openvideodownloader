@@ -27,7 +27,7 @@ jobs:
         run: python -m pip install --upgrade pip yt-dlp Pillow
 
       - name: Syntax check
-        run: python -m py_compile run.py open_video_downloader/__init__.py open_video_downloader/__main__.py open_video_downloader/downloader.py open_video_downloader/app.py
+        run: python -m py_compile run.py open_video_downloader/__init__.py open_video_downloader/__main__.py open_video_downloader/downloader.py open_video_downloader/fireworks.py open_video_downloader/app.py
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -v

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import threading
@@ -38,6 +39,8 @@ from open_video_downloader.downloader import (
     parse_url_list,
 )
 
+from open_video_downloader.fireworks import ClickEasterEggCounter, FireworksOverlay
+
 APP_CSS = """
 .preview-card {
     background-color: alpha(@card_bg_color, 0.95);
@@ -65,16 +68,77 @@ APP_CSS = """
     background-color: alpha(@card_bg_color, 0.95);
     border: 1px solid alpha(@borders, 0.8);
 }
+.easter-egg-icon {
+    transition: transform 140ms ease-out;
+}
+.easter-egg-icon-pop {
+    transform: scale(1.12);
+}
 """
 
 
-def _open_path_in_file_manager(path: Path) -> None:
-    """Open a directory (or a file's parent directory) in the desktop file manager."""
-    target = path if path.is_dir() else path.parent
+def _open_directory_only(target: Path) -> None:
+    """Open a directory in the user's default file manager."""
+    directory = target if target.is_dir() else target.parent
     try:
-        Gio.AppInfo.launch_default_for_uri(target.as_uri(), None)
+        Gio.AppInfo.launch_default_for_uri(directory.as_uri(), None)
     except Exception:
-        subprocess.Popen(["xdg-open", str(target)])
+        subprocess.Popen(["xdg-open", str(directory)])
+
+
+def _reveal_via_dbus_or_cli(file_path: Path) -> None:
+    """Fallback to org.freedesktop.FileManager1.ShowItems, file manager CLI, or folder open."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync(
+            "org.freedesktop.FileManager1",
+            "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1",
+            "ShowItems",
+            GLib.Variant("(ass)", ([file_path.resolve().as_uri()], "")),
+            None,
+            Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+        )
+        return
+    except Exception:
+        pass
+
+    for binary in ("dolphin", "nautilus", "nemo"):
+        if shutil.which(binary):
+            try:
+                subprocess.Popen([binary, "--select", str(file_path)])
+                return
+            except Exception:
+                pass
+
+    _open_directory_only(file_path)
+
+
+def _reveal_in_file_manager(path: Path, parent: Gtk.Window | None = None) -> None:
+    """Open the file manager with the exact file highlighted/selected when possible."""
+    resolved = path.expanduser()
+    if resolved.is_dir() or not resolved.exists():
+        _open_directory_only(resolved)
+        return
+
+    if hasattr(Gtk, "FileLauncher"):
+        try:
+            launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(str(resolved)))
+
+            def _on_done(obj: Gtk.FileLauncher, result: Gio.AsyncResult) -> None:
+                try:
+                    obj.open_containing_folder_finish(result)
+                except GLib.Error:
+                    _reveal_via_dbus_or_cli(resolved)
+
+            launcher.open_containing_folder(parent, None, _on_done)
+            return
+        except Exception:
+            pass
+
+    _reveal_via_dbus_or_cli(resolved)
 
 
 @dataclass
@@ -97,7 +161,7 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
             application=application,
             title=APP_NAME,
             default_width=680,
-            default_height=800,
+            default_height=660,
         )
 
         self._output_dir: Path = default_download_dir()
@@ -230,7 +294,27 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
         options_group = Adw.PreferencesGroup(title="Download Options")
         main_box.append(options_group)
 
-        # Format preset dropdown
+        # 1) Optional custom output filename
+        self._custom_filename_row = Adw.EntryRow(
+            title="Custom File Name (Optional — leave blank for video title)",
+        )
+        self._custom_filename_row.set_show_apply_button(False)
+        clear_name_btn = Gtk.Button(
+            icon_name="edit-clear-symbolic",
+            tooltip_text="Clear custom file name",
+        )
+        clear_name_btn.set_valign(Gtk.Align.CENTER)
+        clear_name_btn.add_css_class("flat")
+        clear_name_btn.set_visible(False)
+        clear_name_btn.connect("clicked", lambda *_: self._custom_filename_row.set_text(""))
+        self._custom_filename_row.add_suffix(clear_name_btn)
+        self._custom_filename_row.connect(
+            "changed",
+            lambda row: clear_name_btn.set_visible(bool(row.get_text().strip())),
+        )
+        options_group.add(self._custom_filename_row)
+
+        # 2) Format preset dropdown
         format_labels = Gtk.StringList.new([p.label for p in FORMAT_PRESETS])
         self._format_row = Adw.ComboRow(
             title="Format & Quality",
@@ -240,7 +324,7 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
         self._format_row.set_selected(0)
         options_group.add(self._format_row)
 
-        # Output folder selector
+        # 3) Output folder selector
         self._folder_row = Adw.ActionRow(
             title="Save Folder",
             subtitle=str(self._output_dir),
@@ -256,9 +340,17 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
         )
         open_dir_btn.set_valign(Gtk.Align.CENTER)
         open_dir_btn.add_css_class("flat")
-        open_dir_btn.connect("clicked", lambda *_: _open_path_in_file_manager(self._output_dir))
+        open_dir_btn.connect("clicked", lambda *_: _open_directory_only(self._output_dir))
         self._folder_row.add_suffix(open_dir_btn)
         options_group.add(self._folder_row)
+
+        # 4) Collapsible "More Options" dropdown for secondary settings
+        self._more_options_row = Adw.ExpanderRow(
+            title="More Options",
+            subtitle="Cookies, playlist, metadata, folder reveal, and queue mode",
+        )
+        self._more_options_row.set_expanded(False)
+        options_group.add(self._more_options_row)
 
         # Browser cookies dropdown
         cookie_labels = Gtk.StringList.new([label for _, label in COOKIE_BROWSERS])
@@ -268,7 +360,7 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
             model=cookie_labels,
         )
         self._cookies_row.set_selected(0)
-        options_group.add(self._cookies_row)
+        self._more_options_row.add_row(self._cookies_row)
 
         # Playlist toggle
         self._playlist_row = Adw.SwitchRow(
@@ -276,7 +368,7 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
             subtitle="Off downloads only the single linked video",
         )
         self._playlist_row.set_active(False)
-        options_group.add(self._playlist_row)
+        self._more_options_row.add_row(self._playlist_row)
 
         # Metadata toggle
         self._metadata_row = Adw.SwitchRow(
@@ -284,7 +376,15 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
             subtitle="Write title, uploader, and source info into the file",
         )
         self._metadata_row.set_active(True)
-        options_group.add(self._metadata_row)
+        self._more_options_row.add_row(self._metadata_row)
+
+        # Auto-reveal downloaded file toggle (OFF by default)
+        self._reveal_after_row = Adw.SwitchRow(
+            title="Show in Folder After Download",
+            subtitle="Automatically open your file manager with the downloaded file selected",
+        )
+        self._reveal_after_row.set_active(False)
+        self._more_options_row.add_row(self._reveal_after_row)
 
         # Optional multi-link queue mode toggle (OFF by default)
         self._queue_mode_row = Adw.SwitchRow(
@@ -293,7 +393,7 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
         )
         self._queue_mode_row.set_active(False)
         self._queue_mode_row.connect("notify::active", self._on_queue_mode_toggled)
-        options_group.add(self._queue_mode_row)
+        self._more_options_row.add_row(self._queue_mode_row)
 
         # 4. Primary actions + progress
         actions_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -403,8 +503,18 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
 
     # --- Helpers ---
 
-    def _show_toast(self, message: str) -> None:
-        self._toast_overlay.add_toast(Adw.Toast.new(message))
+    def _show_toast(
+        self,
+        message: str,
+        *,
+        button_label: str | None = None,
+        on_button_clicked: object = None,
+    ) -> None:
+        toast = Adw.Toast.new(message)
+        if button_label and callable(on_button_clicked):
+            toast.set_button_label(button_label)
+            toast.connect("button-clicked", lambda *_: on_button_clicked())
+        self._toast_overlay.add_toast(toast)
 
     def _is_queue_mode(self) -> bool:
         return self._queue_mode_row.get_active()
@@ -421,7 +531,13 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
             return COOKIE_BROWSERS[idx][0]
         return None
 
-    def _build_options_for_url(self, url: str) -> DownloadOptions:
+    def _build_options_for_url(
+        self,
+        url: str,
+        *,
+        allow_custom_filename: bool = True,
+    ) -> DownloadOptions:
+        custom_name = self._custom_filename_row.get_text().strip() if allow_custom_filename else ""
         return DownloadOptions(
             url=url,
             output_dir=self._output_dir,
@@ -429,6 +545,7 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
             cookies_from_browser=self._selected_cookie_browser(),
             allow_playlist=self._playlist_row.get_active(),
             embed_metadata=self._metadata_row.get_active(),
+            custom_filename=custom_name or None,
         )
 
     def _set_single_busy(self, busy: bool) -> None:
@@ -437,6 +554,7 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
         self._inspect_btn.set_sensitive(not busy)
         self._url_row.set_sensitive(not busy)
         self._format_row.set_sensitive(not busy)
+        self._custom_filename_row.set_sensitive(not busy)
         self._cookies_row.set_sensitive(not busy)
         self._playlist_row.set_sensitive(not busy)
         self._metadata_row.set_sensitive(not busy)
@@ -524,6 +642,7 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
     # --- Event handlers ---
 
     def _on_about_clicked(self, _btn: Gtk.Button) -> None:
+        profile_url = f"https://github.com/{__author__}"
         dialog = Adw.AboutDialog(
             application_name=APP_NAME,
             application_icon=APP_ID,
@@ -531,12 +650,92 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
             version=__version__,
             website=REPO_URL,
             issue_url=f"{REPO_URL}/issues",
-            comments="Open-source native Linux video downloader powered by yt-dlp, ffmpeg, and GTK 4.",
             copyright=f"© 2026 {__author__}",
             license_type=Gtk.License.MIT_X11,
-            developers=[f"{__author__} https://github.com/{__author__}"],
         )
         dialog.present(self)
+        self._linkify_about_developer_label(dialog, __author__, profile_url)
+        self._attach_about_easter_egg(dialog)
+
+    @staticmethod
+    def _find_widget(root: Gtk.Widget, predicate: object) -> Gtk.Widget | None:
+        if predicate(root):
+            return root
+        child = root.get_first_child()
+        while child is not None:
+            found = OpenVideoDownloaderWindow._find_widget(child, predicate)
+            if found is not None:
+                return found
+            child = child.get_next_sibling()
+        return None
+
+    @staticmethod
+    def _attach_about_easter_egg(dialog: Adw.AboutDialog) -> None:
+        """Attach a 5-click fireworks Easter egg to the app icon inside Adw.AboutDialog."""
+        toast_overlay = OpenVideoDownloaderWindow._find_widget(
+            dialog,
+            lambda w: isinstance(w, Adw.ToastOverlay),
+        )
+        icon_image = OpenVideoDownloaderWindow._find_widget(
+            dialog,
+            lambda w: isinstance(w, Gtk.Image) and w.get_icon_name() == APP_ID,
+        )
+        if not isinstance(toast_overlay, Adw.ToastOverlay) or not isinstance(icon_image, Gtk.Image):
+            return
+
+        inner_child = toast_overlay.get_child()
+        if inner_child is None:
+            return
+
+        overlay = Gtk.Overlay()
+        fireworks = FireworksOverlay()
+        toast_overlay.set_child(None)
+        overlay.set_child(inner_child)
+        overlay.add_overlay(fireworks)
+        toast_overlay.set_child(overlay)
+
+        counter = ClickEasterEggCounter()
+        icon_image.add_css_class("easter-egg-icon")
+        click = Gtk.GestureClick()
+        click.set_button(1)
+
+        def _on_icon_clicked(_gesture: Gtk.GestureClick, _n_press: int, _x: float, _y: float) -> None:
+            icon_image.add_css_class("easter-egg-icon-pop")
+            GLib.timeout_add(140, lambda: (icon_image.remove_css_class("easter-egg-icon-pop"), False)[1])
+
+            message = counter.record_click()
+            if message is not None:
+                fireworks.launch_show()
+                toast = Adw.Toast.new(message)
+                toast.set_timeout(3)
+                toast_overlay.add_toast(toast)
+
+        click.connect("released", _on_icon_clicked)
+        icon_image.add_controller(click)
+        dialog.connect("closed", lambda *_: fireworks.stop())
+
+    @staticmethod
+    def _linkify_about_developer_label(
+        widget: Gtk.Widget,
+        developer_name: str,
+        url: str,
+    ) -> bool:
+        """Turn the developer name label in Adw.AboutDialog into a clickable GitHub link."""
+        if isinstance(widget, Gtk.Label) and widget.get_text() == developer_name:
+            escaped_url = GLib.markup_escape_text(url)
+            escaped_name = GLib.markup_escape_text(developer_name)
+            widget.set_markup(
+                f'<a href="{escaped_url}" title="{escaped_url}">{escaped_name}</a>'
+            )
+            return True
+        child = widget.get_first_child()
+        while child is not None:
+            if OpenVideoDownloaderWindow._linkify_about_developer_label(
+                child, developer_name, url
+            ):
+                return True
+            child = child.get_next_sibling()
+        return False
 
     def _on_url_activated(self, _widget: Gtk.Widget) -> None:
         if self._is_queue_mode():
@@ -665,8 +864,14 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
         urls: list[str],
         titles: dict[str, str] | None = None,
     ) -> list[QueueItem]:
-        options_list = [self._build_options_for_url(u) for u in urls]
+        allow_custom = len(urls) == 1
+        options_list = [
+            self._build_options_for_url(u, allow_custom_filename=allow_custom)
+            for u in urls
+        ]
         added = self._queue_manager.enqueue(options_list, titles=titles)
+        if allow_custom and self._custom_filename_row.get_text().strip():
+            self._custom_filename_row.set_text("")
         for item in added:
             self._create_queue_row(item)
         self._refresh_queue_controls()
@@ -889,10 +1094,10 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
                 target = item.filepath or item.options.output_dir
                 open_btn = Gtk.Button(
                     icon_name="folder-open-symbolic",
-                    tooltip_text="Show in file manager",
+                    tooltip_text="Show file in folder",
                 )
                 open_btn.add_css_class("flat")
-                open_btn.connect("clicked", lambda _b, p=target: _open_path_in_file_manager(p))
+                open_btn.connect("clicked", lambda _b, p=target: _reveal_in_file_manager(p, self))
                 widgets.actions_box.append(open_btn)
             else:
                 retry_btn = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Retry download")
@@ -965,7 +1170,25 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
             if cancelled:
                 summary += f", {cancelled} cancelled"
             self._status_label.set_text(summary + ".")
-            self._show_toast(summary)
+            last_completed = next(
+                (it for it in reversed(items) if it.status == "completed"),
+                None,
+            )
+            reveal_target = (
+                (last_completed.filepath or last_completed.options.output_dir)
+                if last_completed is not None
+                else None
+            )
+            if reveal_target is not None:
+                self._show_toast(
+                    summary,
+                    button_label="Show in Folder",
+                    on_button_clicked=lambda p=reveal_target: _reveal_in_file_manager(p, self),
+                )
+                if self._reveal_after_row.get_active():
+                    _reveal_in_file_manager(reveal_target, self)
+            else:
+                self._show_toast(summary)
         return False
 
     # --- Primary Download / Cancel handlers ---
@@ -1049,10 +1272,17 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
         self._cancel_event = None
 
         if result.success:
+            target = result.filepath or output_dir
             self._progress_bar.set_fraction(1.0)
             self._status_label.set_text(f"Saved: {result.title}")
-            self._show_toast("Download complete!")
-            self._add_history_entry(result.title, result.filepath or output_dir)
+            self._show_toast(
+                "Download complete!",
+                button_label="Show in Folder",
+                on_button_clicked=lambda p=target: _reveal_in_file_manager(p, self),
+            )
+            self._add_history_entry(result.title, target)
+            if self._reveal_after_row.get_active():
+                _reveal_in_file_manager(target, self)
         elif result.cancelled:
             self._status_label.set_text("Download cancelled.")
             self._show_toast("Download cancelled.")
@@ -1068,10 +1298,10 @@ class OpenVideoDownloaderWindow(Adw.ApplicationWindow):
             title=title,
             subtitle=str(target_path),
         )
-        open_btn = Gtk.Button(icon_name="folder-open-symbolic", tooltip_text="Show in file manager")
+        open_btn = Gtk.Button(icon_name="folder-open-symbolic", tooltip_text="Show file in folder")
         open_btn.set_valign(Gtk.Align.CENTER)
         open_btn.add_css_class("flat")
-        open_btn.connect("clicked", lambda *_: _open_path_in_file_manager(target_path))
+        open_btn.connect("clicked", lambda _b, p=target_path: _reveal_in_file_manager(p, self))
         row.add_suffix(open_btn)
         self._history_group.add(row)
         self._history_rows.append(row)

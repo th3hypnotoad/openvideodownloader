@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-video-downloader"
-version = "0.2.0.dev0"
+version = "0.2.0"
 description = "Open-source native Linux GUI video downloader powered by yt-dlp, ffmpeg, and GTK 4"
 readme = "README.md"
 license = { text = "MIT" }

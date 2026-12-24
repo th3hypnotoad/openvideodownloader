@@ -20,6 +20,7 @@ from open_video_downloader.downloader import (
     normalize_url,
     parse_progress_dict,
     parse_url_list,
+    sanitize_filename_stem,
 )
 
 
@@ -63,6 +64,32 @@ class DownloaderTests(unittest.TestCase):
         self.assertEqual(ydl["cookiesfrombrowser"], ("firefox",))
         self.assertTrue(ydl["outtmpl"].startswith("/tmp/downloads/"))
         self.assertEqual(ydl["postprocessors"], [{"key": "FFmpegMetadata"}])
+
+    def test_sanitize_filename_stem_and_custom_outtmpl(self) -> None:
+        self.assertEqual(sanitize_filename_stem("  My Clip.mp4  "), "My Clip")
+        self.assertEqual(sanitize_filename_stem("bad/name:here?.mp3"), "bad_name_here_")
+        self.assertEqual(sanitize_filename_stem("   "), "")
+
+        single_opts = DownloadOptions(
+            url="https://youtu.be/abc123",
+            output_dir=Path("/tmp/videos"),
+            custom_filename="100% Cool Clip.mp4",
+            allow_playlist=False,
+        )
+        single_ydl = build_ydl_options(single_opts)
+        self.assertEqual(single_ydl["outtmpl"], "/tmp/videos/100%% Cool Clip.%(ext)s")
+
+        playlist_opts = DownloadOptions(
+            url="https://youtu.be/abc123",
+            output_dir=Path("/tmp/videos"),
+            custom_filename="Episode",
+            allow_playlist=True,
+        )
+        playlist_ydl = build_ydl_options(playlist_opts)
+        self.assertEqual(
+            playlist_ydl["outtmpl"],
+            "/tmp/videos/Episode - %(playlist_index)s.%(ext)s",
+        )
 
     def test_build_ydl_options_audio_preset(self) -> None:
         opts = DownloadOptions(
@@ -163,6 +190,45 @@ class DownloaderTests(unittest.TestCase):
         self.assertEqual(result.title, "Sample Video")
         self.assertEqual(result.filepath, Path("/tmp/open-video-downloader-test/Sample [123].mp4"))
         self.assertGreaterEqual(len(progress_events), 3)
+
+    def test_download_media_prefers_final_merged_requested_filepath(self) -> None:
+        class MergedYDL:
+            def __init__(self, ydl_opts: dict) -> None:
+                self.ydl_opts = ydl_opts
+
+            def __enter__(self) -> "MergedYDL":
+                return self
+
+            def __exit__(self, *_args) -> None:
+                return None
+
+            def extract_info(self, url: str, download: bool = True) -> dict:
+                for hook in self.ydl_opts.get("progress_hooks", []):
+                    hook(
+                        {
+                            "status": "finished",
+                            "filename": "/tmp/open-video-downloader-test/Sample [123].f140.m4a",
+                        }
+                    )
+                return {
+                    "title": "Merged Video",
+                    "requested_downloads": [
+                        {"filepath": "/tmp/open-video-downloader-test/Sample [123].mp4"}
+                    ],
+                }
+
+        opts = DownloadOptions(
+            url="https://www.youtube.com/watch?v=123",
+            output_dir=Path("/tmp/open-video-downloader-test"),
+        )
+        with patch("open_video_downloader.downloader.yt_dlp.YoutubeDL", MergedYDL):
+            result = download_media(opts)
+
+        self.assertTrue(result.success)
+        self.assertEqual(
+            result.filepath,
+            Path("/tmp/open-video-downloader-test/Sample [123].mp4"),
+        )
 
 
 class QueueTests(unittest.TestCase):
@@ -271,6 +337,33 @@ class QueueTests(unittest.TestCase):
         items = manager.items()
         self.assertEqual(items[0].status, "cancelled")
         self.assertEqual(items[1].status, "completed")
+
+
+class EasterEggTests(unittest.TestCase):
+    def test_click_counter_triggers_every_fifth_click(self) -> None:
+        from open_video_downloader.fireworks import ClickEasterEggCounter
+
+        counter = ClickEasterEggCounter(threshold=5)
+        for _ in range(4):
+            self.assertIsNone(counter.record_click())
+        first_msg = counter.record_click()
+        self.assertEqual(first_msg, "All Glory to the Hypnotoad")
+
+        for _ in range(4):
+            self.assertIsNone(counter.record_click())
+        second_msg = counter.record_click()
+        self.assertEqual(second_msg, "All Glory to the Hypnotoad")
+
+    def test_firework_particles_spawn_and_expire(self) -> None:
+        import random
+        from open_video_downloader.fireworks import spawn_burst_particles
+
+        particles = spawn_burst_particles(100.0, 80.0, count=20, rng=random.Random(42))
+        self.assertEqual(len(particles), 20)
+        self.assertTrue(all(p.step(0.016) for p in particles))
+        for _ in range(200):
+            particles = [p for p in particles if p.step(0.016)]
+        self.assertEqual(particles, [])
 
 
 if __name__ == "__main__":

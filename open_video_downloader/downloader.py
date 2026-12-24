@@ -101,6 +101,7 @@ class DownloadOptions:
     cookies_from_browser: str | None = None
     allow_playlist: bool = False
     embed_metadata: bool = True
+    custom_filename: str | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +206,30 @@ def format_eta(eta: int | float | None) -> str:
     return f"ETA {format_duration(eta)}"
 
 
+_INVALID_FILENAME_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+_COMMON_MEDIA_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".mp3", ".m4a", ".wav", ".opus", ".ogg", ".flac"}
+
+
+def sanitize_filename_stem(raw_name: str | None) -> str:
+    """Clean a user-provided filename into a safe stem without extension or path chars."""
+    if not raw_name:
+        return ""
+    cleaned = raw_name.strip()
+    if not cleaned:
+        return ""
+
+    # Strip a common media extension if the user typed one so yt-dlp doesn't double it.
+    lower = cleaned.lower()
+    for ext in _COMMON_MEDIA_EXTS:
+        if lower.endswith(ext) and len(cleaned) > len(ext):
+            cleaned = cleaned[: -len(ext)].strip()
+            break
+
+    cleaned = _INVALID_FILENAME_CHARS_RE.sub("_", cleaned)
+    cleaned = cleaned.strip(" .")
+    return cleaned
+
+
 def build_ydl_options(
     options: DownloadOptions,
     *,
@@ -217,9 +242,19 @@ def build_ydl_options(
         raise ValueError(f"Unknown format preset: {options.preset_id}")
 
     output_dir = Path(options.output_dir).expanduser()
+    custom_stem = sanitize_filename_stem(options.custom_filename)
+    if custom_stem:
+        escaped_stem = custom_stem.replace("%", "%%")
+        if options.allow_playlist:
+            filename_tmpl = f"{escaped_stem} - %(playlist_index)s.%(ext)s"
+        else:
+            filename_tmpl = f"{escaped_stem}.%(ext)s"
+    else:
+        filename_tmpl = "%(title).180B [%(id)s].%(ext)s"
+
     ydl_opts: dict = {
         "format": preset.ydl_format,
-        "outtmpl": str(output_dir / "%(title).180B [%(id)s].%(ext)s"),
+        "outtmpl": str(output_dir / filename_tmpl),
         "noplaylist": not options.allow_playlist,
         "quiet": True,
         "no_warnings": True,
@@ -375,6 +410,55 @@ def fetch_thumbnail_png_bytes(url: str, max_size: tuple[int, int] = (320, 180)) 
         return out.getvalue()
 
 
+def _resolve_final_filepath(
+    info: dict | None,
+    ydl: object,
+    postprocessed: Path | None,
+    last_progress_file: Path | None,
+) -> Path | None:
+    """Resolve the authoritative final merged/converted output filepath from yt-dlp."""
+    candidates: list[Path] = []
+
+    if isinstance(info, dict):
+        requested = info.get("requested_downloads")
+        if isinstance(requested, list):
+            for entry in requested:
+                fp = (entry or {}).get("filepath")
+                if fp:
+                    candidates.append(Path(fp))
+
+        # Playlist entries fallback
+        entries = info.get("entries")
+        if isinstance(entries, list):
+            for item in reversed(entries):
+                if not isinstance(item, dict):
+                    continue
+                req = item.get("requested_downloads")
+                if isinstance(req, list) and req:
+                    fp = (req[0] or {}).get("filepath")
+                    if fp:
+                        candidates.append(Path(fp))
+                        break
+
+    if postprocessed is not None:
+        candidates.append(postprocessed)
+    if last_progress_file is not None:
+        candidates.append(last_progress_file)
+
+    if isinstance(info, dict) and hasattr(ydl, "prepare_filename"):
+        try:
+            prepared = ydl.prepare_filename(info)
+            if prepared:
+                candidates.append(Path(prepared))
+        except Exception:
+            pass
+
+    for path in candidates:
+        if path.exists():
+            return path
+    return candidates[0] if candidates else None
+
+
 def download_media(
     options: DownloadOptions,
     *,
@@ -393,9 +477,11 @@ def download_media(
         cookies_from_browser=options.cookies_from_browser,
         allow_playlist=options.allow_playlist,
         embed_metadata=options.embed_metadata,
+        custom_filename=options.custom_filename,
     )
 
     last_filepath: list[Path] = []
+    postprocessed_filepath: list[Path] = []
 
     def _check_cancel() -> None:
         if cancel_event is not None and cancel_event.is_set():
@@ -414,7 +500,7 @@ def download_media(
         info_dict = data.get("info_dict") or {}
         filepath = info_dict.get("filepath") or info_dict.get("_filename")
         if filepath:
-            last_filepath[:] = [Path(filepath)]
+            postprocessed_filepath[:] = [Path(filepath)]
         if on_progress is not None and data.get("status") == "started":
             pp_name = data.get("postprocessor") or "Post-processing"
             on_progress(
@@ -444,18 +530,12 @@ def download_media(
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(cleaned_url, download=True)
             title = str((info or {}).get("title") or "Download complete")
-            resolved_path: Path | None = last_filepath[0] if last_filepath else None
-            if info and not resolved_path:
-                requested = info.get("requested_downloads")
-                if isinstance(requested, list) and requested:
-                    fp = requested[0].get("filepath")
-                    if fp:
-                        resolved_path = Path(fp)
-                if not resolved_path:
-                    try:
-                        resolved_path = Path(ydl.prepare_filename(info))
-                    except Exception:
-                        resolved_path = None
+            resolved_path = _resolve_final_filepath(
+                info,
+                ydl,
+                postprocessed_filepath[0] if postprocessed_filepath else None,
+                last_filepath[0] if last_filepath else None,
+            )
             return DownloadResult(
                 success=True,
                 title=title,
@@ -572,6 +652,7 @@ class DownloadQueueManager:
                     cookies_from_browser=opts.cookies_from_browser,
                     allow_playlist=opts.allow_playlist,
                     embed_metadata=opts.embed_metadata,
+                    custom_filename=opts.custom_filename,
                 )
                 item = QueueItem(
                     options=normalized,
