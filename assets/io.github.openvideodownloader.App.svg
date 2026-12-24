@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3584e4"/>
+      <stop offset="100%" stop-color="#1c71d8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Subtle bottom edge for native GNOME/GTK icon depth -->
+  <rect x="12" y="16" width="104" height="100" rx="24" fill="#1a5fb4"/>
+  <!-- Main rounded square tile -->
+  <rect x="12" y="12" width="104" height="100" rx="24" fill="url(#bg)"/>
+
+  <!-- Clean optically centered play triangle -->
+  <path
+    d="M 53.5 32.8
+       L 84.5 50.8
+       C 87.2 52.3 87.2 56.1 84.5 57.6
+       L 53.5 75.6
+       C 50.8 77.1 47.5 75.2 47.5 72.1
+       L 47.5 36.3
+       C 47.5 33.2 50.8 31.3 53.5 32.8 Z"
+    fill="#ffffff"/>
+
+  <!-- Minimal download tray bar underneath -->
+  <rect x="44" y="85" width="40" height="6" rx="3" fill="#ffffff" opacity="0.92"/>
+</svg>

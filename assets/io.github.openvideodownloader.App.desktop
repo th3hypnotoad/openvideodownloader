@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Open Video Downloader
+GenericName=Video Downloader
+Comment=Download videos and audio from YouTube, Instagram, and 1,000+ link-based sites
+Exec=open-video-downloader
+Icon=io.github.openvideodownloader.App
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=video;youtube;instagram;download;yt-dlp;media;
+StartupNotify=true
+StartupWMClass=io.github.openvideodownloader.App

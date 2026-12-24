@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-video-downloader"
+version = "0.1.0"
+description = "Open-source native Linux GUI video downloader powered by yt-dlp, ffmpeg, and GTK 4"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "th3hypnotoad" },
+]
+requires-python = ">=3.10"
+keywords = ["video", "downloader", "yt-dlp", "gtk4", "libadwaita", "linux", "youtube", "instagram"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: X11 Applications :: GTK",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Video",
+]
+dependencies = [
+    "yt-dlp",
+    "Pillow",
+    "PyGObject",
+]
+
+[project.scripts]
+open-video-downloader = "open_video_downloader.app:main"
+
+[project.urls]
+Homepage = "https://github.com/th3hypnotoad/openvideodownloader"
+Repository = "https://github.com/th3hypnotoad/openvideodownloader"
+Issues = "https://github.com/th3hypnotoad/openvideodownloader/issues"
+
+[tool.setuptools.packages.find]
+include = ["open_video_downloader*"]
