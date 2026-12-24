@@ -16,6 +16,8 @@ from typing import Callable
 import yt_dlp
 from PIL import Image
 
+from open_video_downloader import __version__
+
 
 class DownloadCancelledError(Exception):
     """Raised when a user cancels an active download."""
@@ -361,7 +363,7 @@ def fetch_thumbnail_png_bytes(url: str, max_size: tuple[int, int] = (320, 180)) 
         return None
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) OpenVideoDownloader/0.1"},
+        headers={"User-Agent": f"Mozilla/5.0 (X11; Linux x86_64) OpenVideoDownloader/{__version__}"},
     )
     with urllib.request.urlopen(req, timeout=8) as resp:
         raw = resp.read()
